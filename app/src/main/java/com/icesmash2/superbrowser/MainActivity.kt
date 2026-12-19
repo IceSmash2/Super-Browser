@@ -32,6 +32,8 @@ import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 
@@ -39,6 +41,10 @@ class MainActivity : Activity(), Tile.Listener {
 
     private lateinit var store: SessionStore
     private lateinit var container: TileContainer
+    private lateinit var gridScroll: ScrollView
+    private lateinit var setupColumn: LinearLayout
+    private lateinit var copyQidsButton: TextView
+    private lateinit var copyLinksButton: TextView
     private lateinit var setupPanel: ScrollView
     private lateinit var sessionBar: LinearLayout
     private lateinit var tabStrip: HorizontalScrollView
@@ -139,10 +145,24 @@ class MainActivity : Activity(), Tile.Listener {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#ECEFF1"))
+            setBackgroundColor(Color.parseColor("#0D47A1"))
+        }
+        // Android 15 draws apps edge to edge; keep the bars and tiles clear of the
+        // status bar, camera cutout, navigation bar and keyboard.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
         }
 
-        setupPanel = ScrollView(this).apply { isFillViewport = true }
+        setupPanel = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#ECEFF1"))
+        }
         setupPanel.addView(buildSetupContent())
 
         sessionBar = buildSessionBar()
@@ -158,11 +178,20 @@ class MainActivity : Activity(), Tile.Listener {
         }
 
         container = TileContainer(this)
+        // Scrolls only when there are more tiles than fit; a full-screen tile or
+        // tabs view always fits, so pages scroll normally there.
+        gridScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            setBackgroundColor(Color.parseColor("#ECEFF1"))
+            addView(container, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        root.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> fitToWidth(r - l) }
 
         root.addView(setupPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(sessionBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(tabStrip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(gridScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
 
@@ -171,6 +200,7 @@ class MainActivity : Activity(), Tile.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
         }
+        setupColumn = col
 
         col.addView(TextView(this).apply {
             text = getString(R.string.app_name)
@@ -274,8 +304,10 @@ class MainActivity : Activity(), Tile.Listener {
             setMode(if (container.mode == TileContainer.Mode.GRID) TileContainer.Mode.TABS else TileContainer.Mode.GRID)
         }
         bar.addView(viewToggle)
-        bar.addView(barButton("Copy QIDs") { copyAllQids() })
-        bar.addView(barButton("Copy links") { copyAllLinks() })
+        copyQidsButton = barButton("Copy QIDs") { copyAllQids() }
+        copyLinksButton = barButton("Copy links") { copyAllLinks() }
+        bar.addView(copyQidsButton)
+        bar.addView(copyLinksButton)
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         bar.addView(barButton("\u22EE") { v -> showSessionMenu(v) })
         return bar
@@ -335,7 +367,7 @@ class MainActivity : Activity(), Tile.Listener {
         setupPanel.visibility = View.VISIBLE
         sessionBar.visibility = View.GONE
         tabStrip.visibility = View.GONE
-        container.visibility = View.GONE
+        gridScroll.visibility = View.GONE
         restoreButton.visibility = if (store.savedTiles().any { it.isNotEmpty() }) View.VISIBLE else View.GONE
         profileWarning.visibility = if (multiProfile) View.GONE else View.VISIBLE
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -344,7 +376,7 @@ class MainActivity : Activity(), Tile.Listener {
     private fun showSession() {
         setupPanel.visibility = View.GONE
         sessionBar.visibility = View.VISIBLE
-        container.visibility = View.VISIBLE
+        gridScroll.visibility = View.VISIBLE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         viewToggle.text = if (container.mode == TileContainer.Mode.GRID) "Tabs" else "Grid"
         refreshTabs()
@@ -519,6 +551,8 @@ class MainActivity : Activity(), Tile.Listener {
 
     private fun showSessionMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
+        menu.menu.add(0, 4, 0, "Copy all queue IDs")
+        menu.menu.add(0, 5, 0, "Copy all Costco links")
         menu.menu.add(0, 1, 0, "New set of tiles\u2026")
         menu.menu.add(0, 2, 1, "Close all tiles and clear sessions\u2026")
         menu.menu.add(0, 3, 2, "Leave app (tiles keep running)")
@@ -531,10 +565,33 @@ class MainActivity : Activity(), Tile.Listener {
                     closeAll(clearData = true)
                 }
                 3 -> moveTaskToBack(true)
+                4 -> copyAllQids()
+                5 -> copyAllLinks()
             }
             true
         }
         menu.show()
+    }
+
+    private var lastFitWidth = -1
+
+    /**
+     * Adjusts the bars to the window width: narrow phones get the copy-all
+     * actions in the menu, and wide screens (tablets, unfolded foldables) keep
+     * the setup form a comfortable width in the middle.
+     */
+    private fun fitToWidth(widthPx: Int) {
+        if (widthPx <= 0 || widthPx == lastFitWidth) return
+        lastFitWidth = widthPx
+        val widthDp = widthPx / resources.displayMetrics.density
+        val showCopy = if (widthDp >= 400) View.VISIBLE else View.GONE
+        handler.post {
+            copyQidsButton.visibility = showCopy
+            copyLinksButton.visibility = showCopy
+            val maxForm = dp(560)
+            val side = if (widthPx > maxForm + dp(40)) (widthPx - maxForm) / 2 else dp(20)
+            setupColumn.setPadding(side, dp(24), side, dp(24))
+        }
     }
 
     private fun closeAll(clearData: Boolean) {

@@ -293,7 +293,26 @@ class Tile(
         status.text = statusText()
         border.setStroke(borderWidth, statusColor())
         qidButton.alpha = if (queueId != null) 1f else 0.45f
-        linkButton.visibility = if (costcoQueueAddress != null) View.VISIBLE else View.GONE
+        fitHeader(lastHeaderWidth)
+    }
+
+    private var lastHeaderWidth = 0
+
+    /**
+     * Narrow tiles (many tiles, small phones) drop the less needed header items;
+     * they stay available from the tile's menu and by tapping its number.
+     */
+    private fun fitHeader(widthPx: Int) {
+        lastHeaderWidth = widthPx
+        val wDp = if (widthPx > 0) widthPx / resources.displayMetrics.density else 1000f
+        setShown(status, wDp >= 150)
+        setShown(fullButton, wDp >= 125)
+        setShown(linkButton, costcoQueueAddress != null && wDp >= 185)
+    }
+
+    private fun setShown(v: View, show: Boolean) {
+        val want = if (show) View.VISIBLE else View.GONE
+        if (v.visibility != want) v.visibility = want
     }
 
     // ---- Layout ----
@@ -301,6 +320,7 @@ class Tile(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
+        if (w != lastHeaderWidth) fitHeader(w)
         header.measure(
             MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(headerHeight, MeasureSpec.EXACTLY)
