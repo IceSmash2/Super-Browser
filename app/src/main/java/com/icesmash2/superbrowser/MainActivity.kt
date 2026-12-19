@@ -47,7 +47,7 @@ class MainActivity : Activity(), Tile.Listener {
     private lateinit var countField: EditText
     private lateinit var chromeBox: CheckBox
     private lateinit var restoreButton: Button
-    private lateinit var viewToggle: Button
+    private lateinit var viewToggle: TextView
     private lateinit var profileWarning: TextView
 
     private val handler = Handler(Looper.getMainLooper())
