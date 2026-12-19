@@ -41,6 +41,13 @@ is also used as the notes on its GitHub release.
   minutes) and green (10 minutes or less, or through the line).
 - Switching tabs, swiping and opening the tab overview never reload a page.
 
+### Fixed
+- Switching from tabs back to grid now shows every tile, instead of leaving the
+  first tab filling the screen.
+- The view button now reads "Show tabs" or "Show grid", and the chip that
+  returns from a full-screen tile reads "All tiles", so the two are easy to
+  tell apart.
+
 ### Notes
 - Costco's waiting room currently shows only an estimated time on screen, so the
   place in line may not appear there unless the experimental inspector finds it.

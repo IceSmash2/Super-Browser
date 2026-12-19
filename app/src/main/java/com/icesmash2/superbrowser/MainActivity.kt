@@ -328,7 +328,7 @@ class MainActivity : Activity(), Tile.Listener, TabSwitcher.Listener {
             setBackgroundColor(Color.parseColor("#0D47A1"))
             setPadding(dp(6), dp(4), dp(6), dp(4))
         }
-        viewToggle = barButton("Tabs") {
+        viewToggle = barButton("Show tabs") {
             setMode(if (container.mode == TileContainer.Mode.GRID) TileContainer.Mode.TABS else TileContainer.Mode.GRID)
         }
         bar.addView(viewToggle)
@@ -427,7 +427,7 @@ class MainActivity : Activity(), Tile.Listener, TabSwitcher.Listener {
         sessionBar.visibility = View.VISIBLE
         bodyFrame.visibility = View.VISIBLE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        viewToggle.text = if (container.mode == TileContainer.Mode.GRID) "Tabs" else "Grid"
+        viewToggle.text = if (container.mode == TileContainer.Mode.GRID) "Show tabs" else "Show grid"
         refreshTabs()
         KeepAliveService.start(this, SessionHolder.tiles.size)
         SessionHolder.startReading()
@@ -444,7 +444,7 @@ class MainActivity : Activity(), Tile.Listener, TabSwitcher.Listener {
         tabStrip.visibility = if (showChips) View.VISIBLE else View.GONE
         if (!showChips) return
         tabRow.removeAllViews()
-        tabRow.addView(tabChip("Grid", Color.parseColor("#546E7A"), false) {
+        tabRow.addView(tabChip("All tiles", Color.parseColor("#546E7A"), false) {
             container.selected = -1
             SessionHolder.selected = -1
             refreshTabs()
@@ -701,8 +701,12 @@ class MainActivity : Activity(), Tile.Listener, TabSwitcher.Listener {
         if (mode == TileContainer.Mode.TABS && container.selected < 0) {
             container.selected = 0
             SessionHolder.selected = 0
+        } else if (mode == TileContainer.Mode.GRID) {
+            // Back to the grid shows every tile, not the tab that was on top.
+            container.selected = -1
+            SessionHolder.selected = -1
         }
-        viewToggle.text = if (mode == TileContainer.Mode.GRID) "Tabs" else "Grid"
+        viewToggle.text = if (mode == TileContainer.Mode.GRID) "Show tabs" else "Show grid"
         refreshTabs()
     }
 
