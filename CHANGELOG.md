@@ -3,6 +3,22 @@
 All notable changes to Super! Browser are listed here. Each version's section
 is also used as the notes on its GitHub release.
 
+## [0.2.2] - 2026-12-19
+
+### Changed
+- Releases are now signed with one permanent key. From this version on, each
+  new version installs straight over the one on your phone, and your settings
+  stay in place.
+
+### Fixed
+- Updating no longer fails with "App not installed" because each build had
+  been signed with a different temporary key.
+
+### Known issues
+- This version is the last one that needs the old app uninstalled first,
+  because earlier builds used the temporary key. Later versions update in
+  place.
+
 ## [0.2.1] - 2026-12-19
 
 ### Changed

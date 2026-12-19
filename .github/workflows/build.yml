@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,23 +28,56 @@ jobs:
 
       - name: Prepare signing key
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          else
-            echo "No signing key secret set; the APK will use a temporary debug key."
+          ENC=signing/release.jks.enc
+          KS="$RUNNER_TEMP/release.jks"
+          if [ -z "$SIGNING_PASSPHRASE" ]; then
+            if [ -f "$ENC" ]; then
+              echo "::error::The SIGNING_PASSPHRASE secret is missing, so the release key cannot be unlocked."
+              exit 1
+            fi
+            echo "::warning::No SIGNING_PASSPHRASE secret is set; this APK uses a temporary debug key."
+            exit 0
           fi
+          if [ -f "$ENC" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+              -in "$ENC" -out "$KS" -pass env:SIGNING_PASSPHRASE
+          else
+            keytool -genkeypair -noprompt \
+              -keystore "$KS" -storetype PKCS12 \
+              -alias superbrowser -keyalg RSA -keysize 4096 -validity 36500 \
+              -dname "CN=Super Browser, O=IceSmash2" \
+              -storepass:env SIGNING_PASSPHRASE -keypass:env SIGNING_PASSPHRASE
+            mkdir -p signing
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+              -in "$KS" -out "$ENC" -pass env:SIGNING_PASSPHRASE
+            echo "NEW_SIGNING_KEY=1" >> "$GITHUB_ENV"
+          fi
+          keytool -list -v -keystore "$KS" -storepass:env SIGNING_PASSPHRASE \
+            | grep -E "Alias name|SHA256:" || true
+          {
+            echo "SIGNING_KEYSTORE_PATH=$KS"
+            echo "SIGNING_KEY_ALIAS=superbrowser"
+          } >> "$GITHUB_ENV"
 
       - name: Build release APK
         env:
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_PASSPHRASE }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_PASSPHRASE }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
+
+      - name: Save the new signing key (encrypted)
+        if: env.NEW_SIGNING_KEY == '1' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add signing/release.jks.enc
+          git commit -m "Add encrypted release signing key [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
 
       - name: Package versioned zip
         run: |
