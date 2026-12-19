@@ -59,6 +59,23 @@ jobs:
             out/SuperBrowser_v*.apk
             out/SuperBrowser_v*.zip
 
+      - name: Prepare release notes
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            echo "Super! Browser $VERSION" > "$RUNNER_TEMP/notes.md"
+          fi
+          {
+            echo ""
+            echo "### Install"
+            echo "Download SuperBrowser_v$VERSION.apk below and open it on your phone. The zip holds the same APK."
+          } >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
       - name: Publish release
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
@@ -67,13 +84,14 @@ jobs:
           TAG="v$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "out/SuperBrowser_v$VERSION.apk" "out/SuperBrowser_v$VERSION.zip" --clobber
+            gh release edit "$TAG" --title "Super! Browser $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           else
             gh release create "$TAG" \
               "out/SuperBrowser_v$VERSION.apk" \
               "out/SuperBrowser_v$VERSION.zip" \
               --target "$GITHUB_SHA" \
               --title "Super! Browser $VERSION" \
-              --notes "Install SuperBrowser_v$VERSION.apk on your phone. The zip holds the same APK."
+              --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
       - name: Store latest build on the builds branch
