@@ -94,6 +94,28 @@ jobs:
               --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
+      - name: Sync notes on earlier releases
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for v in $(grep -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+'); do
+            [ "$v" = "$VERSION" ] && continue
+            gh release view "v$v" >/dev/null 2>&1 || continue
+            awk -v v="$v" '
+              $0 ~ "^## \\[" v "\\]" { found = 1; next }
+              found && /^## \[/ { exit }
+              found { print }
+            ' CHANGELOG.md > "$RUNNER_TEMP/old-notes.md"
+            [ -s "$RUNNER_TEMP/old-notes.md" ] || continue
+            {
+              echo ""
+              echo "### Install"
+              echo "Download SuperBrowser_v$v.apk below and open it on your phone. The zip holds the same APK."
+            } >> "$RUNNER_TEMP/old-notes.md"
+            gh release edit "v$v" --notes-file "$RUNNER_TEMP/old-notes.md" || true
+          done
+
       - name: Store latest build on the builds branch
         if: github.ref == 'refs/heads/main'
         run: |
