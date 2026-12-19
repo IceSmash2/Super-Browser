@@ -34,6 +34,8 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ImageButton
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -950,42 +952,77 @@ class MainActivity : Activity(), Tile.Listener, TabSwitcher.Listener {
         }
     }
 
+    /**
+     * Each tile's menu, laid out like Chrome's: a row of Share, Copy and Edit
+     * icons for the tile's address at the top, then the other actions.
+     */
     override fun onTileMenu(tile: Tile, anchor: View) {
-        val menu = PopupMenu(this, anchor)
-        menu.menu.add(0, 1, 0, "Full screen")
-        menu.menu.add(0, 6, 0, "Address: share, copy, edit")
-        menu.menu.add(0, 2, 1, "Copy queue ID")
-        if (tile.costcoQueueAddress != null) menu.menu.add(0, 3, 2, "Copy Costco link")
-        menu.menu.add(0, 4, 3, "Copy page address")
-        menu.menu.add(0, 5, 4, "Reload this tile\u2026")
-        menu.menu.add(0, 7, 5, "Close this tile\u2026")
-        if (Settings.readQueueUpdates(this)) {
-            menu.menu.add(
-                0, 10, 6,
-                if (DevToolsReader.isOnForTile(tile.index)) "Inspector for this tile: turn off"
-                else "Inspector for this tile: turn on"
-            )
-        }
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> SessionHolder.tiles.indexOf(tile).takeIf { it >= 0 }?.let { focusTile(it) }
-                7 -> askCloseTile(tile)
-                10 -> {
-                    DevToolsReader.setTileEnabled(tile.index, !DevToolsReader.isOnForTile(tile.index))
-                    tile.refreshStatus()
-                }
-                6 -> tile.showAddressBar()
-                2 -> onTileCopyQid(tile)
-                3 -> onTileCopyLink(tile)
-                4 -> tile.currentUrl?.let { copy("Page address", it); toast("Copied address") }
-                5 -> confirm(
-                    "Reload tile ${tile.index + 1}?",
-                    "Reloading can lose this tile's place in line."
-                ) { tile.reloadByUser() }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#212121"))
             }
-            true
+            setPadding(0, dp(4), 0, dp(6))
         }
-        menu.show()
+        val popup = PopupWindow(panel, dp(250), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+            elevation = dp(8).toFloat()
+            isOutsideTouchable = true
+        }
+
+        val iconRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        fun icon(res: Int, label: String, action: Tile.AddressAction) {
+            iconRow.addView(ImageButton(this).apply {
+                setImageResource(res)
+                contentDescription = label
+                background = null
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setOnClickListener {
+                    popup.dismiss()
+                    onTileAddressAction(tile, action)
+                }
+            }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        }
+        icon(R.drawable.ic_share, "Share address", Tile.AddressAction.SHARE)
+        icon(R.drawable.ic_copy, "Copy address", Tile.AddressAction.COPY)
+        icon(R.drawable.ic_edit, "Edit address", Tile.AddressAction.EDIT)
+        panel.addView(iconRow)
+        panel.addView(View(this).apply { setBackgroundColor(Color.parseColor("#424242")) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+
+        fun item(label: String, action: () -> Unit) {
+            panel.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#ECEFF1"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+                setOnClickListener {
+                    popup.dismiss()
+                    action()
+                }
+            })
+        }
+        item("Full screen") { SessionHolder.tiles.indexOf(tile).takeIf { it >= 0 }?.let { focusTile(it) } }
+        item("Copy queue ID") { onTileCopyQid(tile) }
+        if (tile.costcoQueueAddress != null) item("Copy Costco link") { onTileCopyLink(tile) }
+        item("Reload this tile\u2026") {
+            confirm("Reload tile ${tile.index + 1}?", "Reloading can lose this tile's place in line.") {
+                tile.reloadByUser()
+            }
+        }
+        item("Close this tile\u2026") { askCloseTile(tile) }
+        if (Settings.readQueueUpdates(this)) {
+            val on = DevToolsReader.isOnForTile(tile.index)
+            item(if (on) "Inspector for this tile: turn off" else "Inspector for this tile: turn on") {
+                DevToolsReader.setTileEnabled(tile.index, !on)
+                tile.refreshStatus()
+            }
+        }
+        popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }
 
     override fun onTileAddressAction(tile: Tile, action: Tile.AddressAction) {

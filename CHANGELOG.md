@@ -3,6 +3,19 @@
 All notable changes to Super! Browser are listed here. Each version's section
 is also used as the notes on its GitHub release.
 
+## [0.2.1] - 2026-12-19
+
+### Changed
+- Each tile's menu now opens with a row of Share, Copy and Edit icons for the
+  tile's address, like Chrome's menu, in place of the "Address: share, copy,
+  edit" menu item. Each icon acts right away: Share opens Android's share menu,
+  Copy copies the address, and Edit lets you type a new address for that tile.
+- "Copy page address" is now the Copy icon at the top of the tile menu.
+
+### Known issues
+- Builds are signed with a temporary key for now. Installing a new version may
+  require uninstalling the previous one first, which closes any open tiles.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
