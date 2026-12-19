@@ -75,8 +75,16 @@ object SessionHolder {
                 s.onTileEtaAlert(tile, underMinutes)
             } else {
                 val ctx = tile.context.applicationContext
-                val channel = if (underMinutes <= 30) Alerts.CHANNEL_CLOSE else Alerts.CHANNEL_PROGRESS
-                val title = if (underMinutes <= 30) "under 30 minutes" else "under an hour"
+                val channel = when {
+                    underMinutes <= 10 -> Alerts.CHANNEL_TEN
+                    underMinutes <= 30 -> Alerts.CHANNEL_CLOSE
+                    else -> Alerts.CHANNEL_PROGRESS
+                }
+                val title = when {
+                    underMinutes <= 10 -> "10 minutes or less"
+                    underMinutes <= 30 -> "under 30 minutes"
+                    else -> "under an hour"
+                }
                 Alerts.notifyTile(ctx, channel, tile.index,
                     "Tile ${tile.index + 1}: $title", "Open Super! Browser.")
             }

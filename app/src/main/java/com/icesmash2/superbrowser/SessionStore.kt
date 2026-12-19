@@ -2,6 +2,7 @@ package com.icesmash2.superbrowser
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 
 /** Saves the open tiles' addresses so a session can be reopened after the app is closed. */
 class SessionStore(context: Context) {
@@ -24,17 +25,25 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("chrome_identity", true)
         set(value) = prefs.edit().putBoolean("chrome_identity", value).apply()
 
-    fun saveTiles(urls: List<String?>) {
+    /** Saves each open tile's number and current address. */
+    fun saveTiles(tiles: List<Pair<Int, String?>>) {
         val arr = JSONArray()
-        urls.forEach { arr.put(it ?: "") }
+        tiles.forEach { (index, url) ->
+            arr.put(JSONObject().put("i", index).put("url", url ?: ""))
+        }
         prefs.edit().putString("tiles", arr.toString()).apply()
     }
 
-    fun savedTiles(): List<String> {
+    /** Saved tiles as (tile number, address) pairs. */
+    fun savedTiles(): List<Pair<Int, String>> {
         val raw = prefs.getString("tiles", null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
-            (0 until arr.length()).map { arr.optString(it, "") }
+            (0 until arr.length()).map { i ->
+                val obj = arr.optJSONObject(i)
+                if (obj != null) obj.optInt("i", i) to obj.optString("url", "")
+                else i to arr.optString(i, "")
+            }
         } catch (e: Exception) {
             emptyList()
         }

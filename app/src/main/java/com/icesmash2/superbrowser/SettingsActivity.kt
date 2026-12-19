@@ -12,12 +12,13 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-/** App settings: currently the home-screen icon. */
+/** App settings: the home-screen icon and experimental features. */
 class SettingsActivity : Activity() {
 
     private val iconChoices = mutableMapOf<AppIcon, LinearLayout>()
@@ -84,6 +85,8 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(14), 0, 0)
         })
 
+        col.addView(buildExperimental())
+
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.parseColor("#ECEFF1"))
@@ -97,6 +100,71 @@ class SettingsActivity : Activity() {
             if (col.paddingLeft != side) col.post { col.setPadding(side, dp(20), side, dp(24)) }
         }
         setContentView(root)
+    }
+
+    private val statusLine by lazy {
+        TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#37474F"))
+            setPadding(0, dp(8), 0, 0)
+        }
+    }
+
+    private fun inspectorStatusText(): String = when (DevToolsReader.status) {
+        DevToolsReader.Status.OFF -> "Status: off"
+        DevToolsReader.Status.CONNECTING -> "Status: connecting\u2026"
+        DevToolsReader.Status.WORKING -> "Status: on"
+        DevToolsReader.Status.NOT_AVAILABLE -> "Status: not available on this phone"
+    }
+
+    private fun buildExperimental(): LinearLayout {
+        val section = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(28), 0, 0)
+        }
+        section.addView(TextView(this).apply {
+            text = "Experimental"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#263238"))
+        })
+        @Suppress("DEPRECATION")
+        val toggle = Switch(this).apply {
+            text = "Read place in line from queue updates"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(Color.parseColor("#263238"))
+            isChecked = Settings.readQueueUpdates(this@SettingsActivity)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        toggle.setOnCheckedChangeListener { button, on ->
+            if (!on) {
+                Settings.setReadQueueUpdates(this, false)
+                SessionHolder.tiles.forEach { it.refreshStatus() }
+                statusLine.text = inspectorStatusText()
+                return@setOnCheckedChangeListener
+            }
+            if (Settings.readQueueUpdates(this)) return@setOnCheckedChangeListener
+            Inspector.confirmTurnOn(this, onCancel = { button.isChecked = false }) {
+                statusLine.text = inspectorStatusText()
+                statusLine.postDelayed({ statusLine.text = inspectorStatusText() }, 5000)
+            }
+        }
+        section.addView(toggle)
+        section.addView(TextView(this).apply {
+            text = "Off by default. Uses this app's built-in DevTools inspector to watch the " +
+                "queue's own status updates for a place-in-line number, for pages that keep it " +
+                "out of sight. Nothing is added to the pages and nothing extra is sent. " +
+                "Turning it on or off takes effect right away on open tiles, without reloading " +
+                "them. Numbers found this way are marked (exp.) on the tile. You can also turn " +
+                "it on or off from the \u22EE menu while tiles are open, and for a single tile " +
+                "from that tile's menu."
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#607D8B"))
+        })
+        section.addView(statusLine)
+        statusLine.text = inspectorStatusText()
+        return section
     }
 
     private fun buildIconPicker(): LinearLayout {

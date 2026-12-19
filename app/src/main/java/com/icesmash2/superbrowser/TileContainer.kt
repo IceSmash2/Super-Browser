@@ -48,6 +48,20 @@ class TileContainer(context: Context) : ViewGroup(context) {
         requestLayout()
     }
 
+    fun addTile(tile: Tile) {
+        (tile.parent as? ViewGroup)?.removeView(tile)
+        tiles.add(tile)
+        addView(tile)
+        requestLayout()
+    }
+
+    /** Removes one tile; the others stay attached and keep running. */
+    fun removeTile(tile: Tile) {
+        tiles.remove(tile)
+        if (tile.parent === this) removeView(tile)
+        requestLayout()
+    }
+
     fun isFullView(): Boolean = mode == Mode.TABS || selected >= 0
 
     private val density = resources.displayMetrics.density

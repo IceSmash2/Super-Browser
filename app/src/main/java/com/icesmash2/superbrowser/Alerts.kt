@@ -18,6 +18,7 @@ object Alerts {
 
     const val CHANNEL_PROGRESS = "queue_progress"
     const val CHANNEL_CLOSE = "queue_close"
+    const val CHANNEL_TEN = "queue_ten"
     const val CHANNEL_THROUGH = "queue_through"
     const val CHANNEL_KEEP_ALIVE = "keep_alive"
 
@@ -40,6 +41,14 @@ object Alerts {
             CHANNEL_CLOSE, "Under 30 minutes", NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "A tile's estimated wait drops under 30 minutes"
+            enableVibration(true)
+            vibrationPattern = closePattern
+        }
+
+        val ten = NotificationChannel(
+            CHANNEL_TEN, "10 minutes or less", NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "A tile's estimated wait is 10 minutes or less"
             enableVibration(true)
             vibrationPattern = closePattern
         }
@@ -68,7 +77,7 @@ object Alerts {
             setShowBadge(false)
         }
 
-        nm.createNotificationChannels(listOf(progress, close, through, keepAlive))
+        nm.createNotificationChannels(listOf(progress, close, ten, through, keepAlive))
     }
 
     fun openAppIntent(context: Context, tileIndex: Int): PendingIntent {
@@ -108,7 +117,8 @@ object Alerts {
     private fun channelOffset(channel: String): Int = when (channel) {
         CHANNEL_PROGRESS -> 1
         CHANNEL_CLOSE -> 2
-        else -> 3
+        CHANNEL_TEN -> 3
+        else -> 0
     }
 
     fun vibrate(context: Context, strong: Boolean) {

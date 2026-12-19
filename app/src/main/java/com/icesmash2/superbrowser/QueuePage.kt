@@ -26,6 +26,7 @@ object QueuePage {
         val queueId: String?,
         val etaMinutes: Int?,
         val looksLikeQueue: Boolean,
+        val position: Int?,
     )
 
     /** evaluateJavascript hands back a JSON-encoded value; this turns it into plain text. */
@@ -44,7 +45,7 @@ object QueuePage {
         val looksLikeQueue = qid != null || eta != null ||
             text.contains("You are now in line", ignoreCase = true) ||
             text.contains("The event will begin", ignoreCase = true)
-        return Snapshot(qid, eta, looksLikeQueue)
+        return Snapshot(qid, eta, looksLikeQueue, findPosition(text))
     }
 
     fun findQueueId(text: String): String? {
@@ -52,6 +53,48 @@ object QueuePage {
         if (idx < 0) return null
         val after = text.substring(idx + "Queue ID".length).take(160).replace(whitespace, "")
         return uuidRegex.find(after)?.value?.lowercase()
+    }
+
+    private val positionPatterns = listOf(
+        Regex("your number in line\\s*:?\\s*([\\d,.]+)", RegexOption.IGNORE_CASE),
+        Regex("(?:number of )?(?:users|people|visitors)(?: in line)? ahead of you\\s*:?\\s*([\\d,.]+)", RegexOption.IGNORE_CASE),
+        Regex("([\\d,.]+)\\s+(?:users|people|visitors) (?:are )?ahead of you", RegexOption.IGNORE_CASE),
+        Regex("your place in line\\s*:?\\s*([\\d,.]+)", RegexOption.IGNORE_CASE),
+    )
+
+    /**
+     * Place in line, only when the page itself already shows it as text.
+     * Returns null when the page shows no such number.
+     */
+    fun findPosition(text: String): Int? {
+        val flat = text.replace(whitespace, " ")
+        for (p in positionPatterns) {
+            val raw = p.find(flat)?.groupValues?.get(1) ?: continue
+            val digits = raw.filter { it.isDigit() }
+            digits.toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private val logKeyRegex = Regex(
+        "[\"']?(usersInLineAheadOfYou|usersAheadOfYou|usersAhead|peopleAhead|aheadOfYou|" +
+            "queueNumber|numberInLine|placeInLine|queuePosition|position)[\"']?\\s*[:=]\\s*[\"']?([\\d,]+)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Place in line from a message the page itself wrote to its console, such as
+     * a logged status update. Prefers "ahead of you" counts over queue numbers.
+     */
+    fun findPositionInLog(message: String): Int? {
+        findPosition(message)?.let { return it }
+        var ahead: Int? = null
+        var other: Int? = null
+        for (m in logKeyRegex.findAll(message)) {
+            val n = m.groupValues[2].filter { it.isDigit() }.toIntOrNull() ?: continue
+            if (m.groupValues[1].contains("ahead", ignoreCase = true)) ahead = n else other = n
+        }
+        return ahead ?: other
     }
 
     fun findEtaMinutes(text: String): Int? {

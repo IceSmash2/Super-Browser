@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = "0.1.2"
-val appVersionCode = 3
+val appVersionName = "0.2.0"
+val appVersionCode = 4
 
 android {
     namespace = "com.icesmash2.superbrowser"

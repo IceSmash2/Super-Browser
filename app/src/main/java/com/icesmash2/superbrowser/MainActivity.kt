@@ -1,6 +1,7 @@
 package com.icesmash2.superbrowser
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -18,7 +19,9 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -39,7 +42,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 
-class MainActivity : Activity(), Tile.Listener {
+class MainActivity : Activity(), Tile.Listener, TabSwitcher.Listener {
 
     private lateinit var store: SessionStore
     private lateinit var container: TileContainer
@@ -51,6 +54,12 @@ class MainActivity : Activity(), Tile.Listener {
     private lateinit var sessionBar: LinearLayout
     private lateinit var tabStrip: HorizontalScrollView
     private lateinit var tabRow: LinearLayout
+    private lateinit var tabBar: LinearLayout
+    private lateinit var tabBarTitle: TextView
+    private lateinit var tabBarColor: View
+    private lateinit var tabCountButton: TextView
+    private lateinit var switcher: TabSwitcher
+    private lateinit var bodyFrame: FrameLayout
     private lateinit var urlField: EditText
     private lateinit var countField: EditText
     private lateinit var chromeBox: CheckBox
@@ -69,6 +78,7 @@ class MainActivity : Activity(), Tile.Listener {
         store = SessionStore(this)
         SessionHolder.screen = this
         Alerts.createChannels(this)
+        if (Settings.readQueueUpdates(this)) DevToolsReader.start()
         buildUi()
 
         if (SessionHolder.isOpen) {
@@ -98,9 +108,11 @@ class MainActivity : Activity(), Tile.Listener {
             val url = shared?.let { extractUrl(it) }
             if (url != null && !SessionHolder.isOpen) urlField.setText(url)
         }
-        val tile = intent.getIntExtra(Alerts.EXTRA_TILE, -1)
-        if (tile >= 0 && tile < SessionHolder.tiles.size) {
-            focusTile(tile)
+        val number = intent.getIntExtra(Alerts.EXTRA_TILE, -1)
+        val position = SessionHolder.tiles.indexOfFirst { it.index == number }
+        if (number >= 0 && position >= 0) {
+            hideSwitcher()
+            focusTile(position)
         }
     }
 
@@ -123,6 +135,7 @@ class MainActivity : Activity(), Tile.Listener {
     @Deprecated("Back is handled here so tiles are never closed by accident")
     override fun onBackPressed() {
         when {
+            switcher.visibility == View.VISIBLE -> hideSwitcher()
             SessionHolder.isOpen && container.mode == TileContainer.Mode.GRID && container.selected >= 0 -> {
                 container.selected = -1
                 SessionHolder.selected = -1
@@ -179,6 +192,8 @@ class MainActivity : Activity(), Tile.Listener {
             addView(tabRow)
         }
 
+        tabBar = buildTabBar()
+
         container = TileContainer(this)
         // Scrolls only when there are more tiles than fit; a full-screen tile or
         // tabs view always fits, so pages scroll normally there.
@@ -193,7 +208,14 @@ class MainActivity : Activity(), Tile.Listener {
         root.addView(setupPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(sessionBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(tabStrip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(gridScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        switcher = TabSwitcher(this, this).apply { visibility = View.GONE }
+        val body = FrameLayout(this).apply {
+            addView(gridScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(switcher, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        bodyFrame = body
+        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
 
@@ -392,8 +414,10 @@ class MainActivity : Activity(), Tile.Listener {
         setupPanel.visibility = View.VISIBLE
         sessionBar.visibility = View.GONE
         tabStrip.visibility = View.GONE
-        gridScroll.visibility = View.GONE
-        restoreButton.visibility = if (store.savedTiles().any { it.isNotEmpty() }) View.VISIBLE else View.GONE
+        tabBar.visibility = View.GONE
+        bodyFrame.visibility = View.GONE
+        switcher.hide()
+        restoreButton.visibility = if (store.savedTiles().any { it.second.isNotEmpty() }) View.VISIBLE else View.GONE
         profileWarning.visibility = if (multiProfile) View.GONE else View.VISIBLE
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -401,7 +425,7 @@ class MainActivity : Activity(), Tile.Listener {
     private fun showSession() {
         setupPanel.visibility = View.GONE
         sessionBar.visibility = View.VISIBLE
-        gridScroll.visibility = View.VISIBLE
+        bodyFrame.visibility = View.VISIBLE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         viewToggle.text = if (container.mode == TileContainer.Mode.GRID) "Tabs" else "Grid"
         refreshTabs()
@@ -410,27 +434,245 @@ class MainActivity : Activity(), Tile.Listener {
     }
 
     private fun refreshTabs() {
-        val show = SessionHolder.isOpen && container.isFullView()
-        tabStrip.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) return
-        val top = if (container.mode == TileContainer.Mode.TABS) {
-            container.selected.coerceAtLeast(0)
-        } else {
-            container.selected
-        }
+        val open = SessionHolder.isOpen
+        val tabsMode = open && container.mode == TileContainer.Mode.TABS
+        tabBar.visibility = if (tabsMode) View.VISIBLE else View.GONE
+        if (tabsMode) refreshTabBar()
+
+        // Grid view with one tile full screen: numbered chips to jump between tiles.
+        val showChips = open && !tabsMode && container.selected >= 0
+        tabStrip.visibility = if (showChips) View.VISIBLE else View.GONE
+        if (!showChips) return
         tabRow.removeAllViews()
-        if (container.mode == TileContainer.Mode.GRID) {
-            tabRow.addView(tabChip("Grid", Color.parseColor("#546E7A"), false) {
-                container.selected = -1
-                SessionHolder.selected = -1
-                refreshTabs()
+        tabRow.addView(tabChip("Grid", Color.parseColor("#546E7A"), false) {
+            container.selected = -1
+            SessionHolder.selected = -1
+            refreshTabs()
+        })
+        SessionHolder.tiles.forEachIndexed { pos, tile ->
+            tabRow.addView(tabChip("${tile.index + 1}", tile.statusColor(), pos == container.selected) {
+                focusTile(pos)
             })
         }
-        for (tile in SessionHolder.tiles) {
-            tabRow.addView(tabChip("${tile.index + 1}", tile.statusColor(), tile.index == top) {
-                focusTile(tile.index)
-            })
+    }
+
+    private fun currentTabPosition(): Int =
+        container.selected.coerceIn(0, (SessionHolder.tiles.size - 1).coerceAtLeast(0))
+
+    private fun refreshTabBar() {
+        val tiles = SessionHolder.tiles
+        if (tiles.isEmpty()) return
+        val tile = tiles[currentTabPosition()]
+        tabBarTitle.text = tile.tabTitle()
+        (tabBarColor.background as? GradientDrawable)?.setColor(tile.statusColor())
+        tabCountButton.text = if (tiles.size > 99) "99+" else tiles.size.toString()
+    }
+
+    /**
+     * Chrome-style tab bar: the current tab's title and queue colour, a tab
+     * count button that opens the tab overview, and New tab. Swipe left or
+     * right on the bar to move between tabs.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildTabBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#263238"))
+            setPadding(dp(8), 0, dp(6), 0)
         }
+        tabBarColor = View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(3).toFloat()
+                setColor(Tile.COLOR_IDLE)
+            }
+        }
+        bar.addView(tabBarColor, LinearLayout.LayoutParams(dp(6), dp(26)).apply { marginEnd = dp(8) })
+        tabBarTitle = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bar.addView(tabBarTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        tabCountButton = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            contentDescription = "Show all tabs"
+            background = GradientDrawable().apply {
+                cornerRadius = dp(5).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(2), Color.WHITE)
+            }
+            setOnClickListener { showSwitcher() }
+        }
+        bar.addView(tabCountButton, LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+            marginStart = dp(8); marginEnd = dp(10)
+        })
+        bar.addView(TextView(this).apply {
+            text = "+"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            gravity = Gravity.CENTER
+            contentDescription = "New tab"
+            setOnClickListener { askNewTab() }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                val tiles = SessionHolder.tiles
+                if (tiles.isNotEmpty()) tiles[currentTabPosition()].toggleAddressBar()
+                return true
+            }
+
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val dx = e2.x - (e1?.x ?: e2.x)
+                if (kotlin.math.abs(dx) < dp(40) || kotlin.math.abs(velocityX) < kotlin.math.abs(velocityY)) return false
+                switchTabBy(if (dx < 0) 1 else -1)
+                return true
+            }
+        })
+        val swipeTouch = View.OnTouchListener { _, ev -> swipe.onTouchEvent(ev) }
+        tabBarTitle.setOnTouchListener(swipeTouch)
+        tabBarColor.setOnTouchListener(swipeTouch)
+        return bar
+    }
+
+    /** Moves to the next (+1) or previous (-1) tab without reloading anything. */
+    private fun switchTabBy(step: Int) {
+        val n = SessionHolder.tiles.size
+        if (n < 2) return
+        val next = (currentTabPosition() + step + n) % n
+        focusTile(next)
+    }
+
+    private fun showSwitcher() {
+        if (!SessionHolder.isOpen) return
+        val selected = SessionHolder.tiles.getOrNull(
+            if (container.mode == TileContainer.Mode.TABS) currentTabPosition() else container.selected
+        )
+        switcher.show(SessionHolder.tiles, selected, bodyFrame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
+    }
+
+    private fun hideSwitcher() {
+        if (switcher.visibility == View.VISIBLE) switcher.hide()
+    }
+
+    // ---------------------------------------------------------------- TabSwitcher.Listener
+
+    override fun onSwitcherSelect(tile: Tile) {
+        hideSwitcher()
+        val pos = SessionHolder.tiles.indexOf(tile)
+        if (pos >= 0) focusTile(pos)
+    }
+
+    override fun onSwitcherClose(tile: Tile) {
+        askCloseTile(tile) { if (SessionHolder.isOpen) showSwitcher() else hideSwitcher() }
+    }
+
+    override fun onSwitcherNewTab() {
+        askNewTab()
+    }
+
+    override fun onSwitcherDismiss() {
+        hideSwitcher()
+    }
+
+    /** Asks for an address, then opens it in a new tab with its own fresh session. */
+    private fun askNewTab() {
+        if (SessionHolder.tiles.size >= MAX_TILES) {
+            toast("You already have $MAX_TILES tabs open")
+            return
+        }
+        if (!multiProfile && SessionHolder.tiles.isNotEmpty()) {
+            toast("This phone's WebView can't keep separate sessions, so only 1 tab can open")
+            return
+        }
+        val field = EditText(this).apply {
+            setText(store.lastUrl)
+            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+        }
+        val frame = LinearLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("New tab")
+            .setMessage("The new tab gets its own separate session.")
+            .setView(frame)
+            .setPositiveButton("Open") { _, _ ->
+                var url = field.text.toString().trim()
+                if (url.isEmpty()) return@setPositiveButton
+                if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) url = "https://$url"
+                openNewTab(url)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        field.requestFocus()
+    }
+
+    private fun openNewTab(url: String) {
+        val wrapper = SessionHolder.wrapper ?: return
+        val number = (SessionHolder.tiles.maxOfOrNull { it.index } ?: -1) + 1
+        val profile = if (multiProfile) SessionStore.profileName(store.generation, number) else null
+        val tile = Tile(wrapper, number, profile, store.chromeIdentity, SessionHolder.relay)
+        SessionHolder.tiles.add(tile)
+        container.addTile(tile)
+        tile.load(url)
+        hideSwitcher()
+        if (container.mode == TileContainer.Mode.TABS) focusTile(SessionHolder.tiles.size - 1) else refreshTabs()
+        KeepAliveService.start(this, SessionHolder.tiles.size)
+        saveSession()
+    }
+
+    /** Closes one tab or tile after the person confirms; the others keep running. */
+    private fun askCloseTile(tile: Tile, after: () -> Unit = {}) {
+        val inLine = tile.stage == Tile.Stage.IN_LINE
+        AlertDialog.Builder(this)
+            .setTitle("Close tab ${tile.index + 1}?")
+            .setMessage(
+                if (inLine) "This tab is in line. Closing it loses its place in line and clears its session."
+                else "This closes the tab and clears its session."
+            )
+            .setPositiveButton("Close") { _, _ ->
+                closeTile(tile)
+                after()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun closeTile(tile: Tile) {
+        val pos = SessionHolder.tiles.indexOf(tile)
+        if (pos < 0) return
+        if (SessionHolder.tiles.size == 1) {
+            closeAll(clearData = true)
+            return
+        }
+        container.removeTile(tile)
+        tile.clearSessionData()
+        tile.destroy()
+        SessionHolder.tiles.removeAt(pos)
+        val sel = container.selected
+        val newSel = when {
+            container.mode == TileContainer.Mode.TABS ->
+                (if (sel > pos) sel - 1 else sel).coerceIn(0, SessionHolder.tiles.size - 1)
+            sel == pos -> -1
+            sel > pos -> sel - 1
+            else -> sel
+        }
+        container.selected = newSel
+        SessionHolder.selected = newSel
+        refreshTabs()
+        KeepAliveService.start(this, SessionHolder.tiles.size)
+        saveSession()
     }
 
     private fun tabChip(text: String, color: Int, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
@@ -453,6 +695,7 @@ class MainActivity : Activity(), Tile.Listener {
     }
 
     private fun setMode(mode: TileContainer.Mode) {
+        hideSwitcher()
         container.mode = mode
         SessionHolder.mode = mode
         if (mode == TileContainer.Mode.TABS && container.selected < 0) {
@@ -516,32 +759,38 @@ class MainActivity : Activity(), Tile.Listener {
     }
 
     private fun restoreSession() {
-        val urls = store.savedTiles()
-        if (urls.none { it.isNotEmpty() }) {
+        val saved = store.savedTiles()
+        if (saved.none { it.second.isNotEmpty() }) {
             toast("Nothing to reopen")
             return
         }
         val fallback = normalizedUrl() ?: store.lastUrl
         askNotificationPermission()
-        startTiles(urls.map { it.ifEmpty { fallback } }, store.generation)
+        startTiles(saved.map { (number, url) -> number to url.ifEmpty { fallback } }, store.generation)
     }
 
     private fun startTiles(urls: List<String>, generation: Int) {
+        startTiles(urls.mapIndexed { i, url -> i to url }, generation)
+    }
+
+    /** Opens tiles as (tile number, address) pairs; the number picks the tile's session. */
+    @JvmName("startNumberedTiles")
+    private fun startTiles(numbered: List<Pair<Int, String>>, generation: Int) {
         val wrapper = MutableContextWrapper(this)
         SessionHolder.wrapper = wrapper
         SessionHolder.mode = TileContainer.Mode.GRID
         SessionHolder.selected = -1
         val chrome = store.chromeIdentity
-        val tiles = urls.mapIndexed { i, _ ->
-            val profile = if (multiProfile) SessionStore.profileName(generation, i) else null
-            Tile(wrapper, i, profile, chrome, SessionHolder.relay)
+        val tiles = numbered.map { (number, _) ->
+            val profile = if (multiProfile) SessionStore.profileName(generation, number) else null
+            Tile(wrapper, number, profile, chrome, SessionHolder.relay)
         }
         SessionHolder.tiles.clear()
         SessionHolder.tiles.addAll(tiles)
         container.mode = TileContainer.Mode.GRID
         container.selected = -1
         container.setTiles(tiles)
-        tiles.forEachIndexed { i, t -> t.load(urls[i]) }
+        tiles.forEachIndexed { i, t -> t.load(numbered[i].second) }
         saveSession()
         showSession()
     }
@@ -576,6 +825,12 @@ class MainActivity : Activity(), Tile.Listener {
 
     private fun showSessionMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
+        menu.menu.add(0, 8, 0, "Tab overview")
+        menu.menu.add(
+            0, 9, 0,
+            if (Settings.readQueueUpdates(this)) "Inspector (experimental): turn off"
+            else "Inspector (experimental): turn on\u2026"
+        )
         menu.menu.add(0, 4, 0, "Copy all queue IDs")
         menu.menu.add(0, 5, 0, "Copy all Costco links")
         menu.menu.add(0, 1, 0, "New set of tiles\u2026")
@@ -592,6 +847,8 @@ class MainActivity : Activity(), Tile.Listener {
                 3 -> moveTaskToBack(true)
                 4 -> copyAllQids()
                 5 -> copyAllLinks()
+                8 -> showSwitcher()
+                9 -> if (Settings.readQueueUpdates(this)) Inspector.turnOff(this) else Inspector.confirmTurnOn(this)
             }
             true
         }
@@ -627,6 +884,7 @@ class MainActivity : Activity(), Tile.Listener {
         container.setTiles(emptyList())
         tiles.forEach { it.destroy() }
         SessionHolder.clear()
+        switcher.hide()
         store.clearTiles()
         store.generation = store.generation + 1
         KeepAliveService.stop(this)
@@ -671,18 +929,20 @@ class MainActivity : Activity(), Tile.Listener {
 
     private fun saveSession() {
         if (!SessionHolder.isOpen) return
-        store.saveTiles(SessionHolder.tiles.map { it.currentUrl })
+        store.saveTiles(SessionHolder.tiles.map { it.index to it.currentUrl })
     }
 
     // ---------------------------------------------------------------- Tile.Listener
 
     override fun onTileFullScreen(tile: Tile) {
-        if (container.mode == TileContainer.Mode.GRID && container.selected == tile.index) {
+        val pos = SessionHolder.tiles.indexOf(tile)
+        if (pos < 0) return
+        if (container.mode == TileContainer.Mode.GRID && container.selected == pos) {
             container.selected = -1
             SessionHolder.selected = -1
             refreshTabs()
         } else {
-            focusTile(tile.index)
+            focusTile(pos)
         }
     }
 
@@ -694,9 +954,22 @@ class MainActivity : Activity(), Tile.Listener {
         if (tile.costcoQueueAddress != null) menu.menu.add(0, 3, 2, "Copy Costco link")
         menu.menu.add(0, 4, 3, "Copy page address")
         menu.menu.add(0, 5, 4, "Reload this tile\u2026")
+        menu.menu.add(0, 7, 5, "Close this tile\u2026")
+        if (Settings.readQueueUpdates(this)) {
+            menu.menu.add(
+                0, 10, 6,
+                if (DevToolsReader.isOnForTile(tile.index)) "Inspector for this tile: turn off"
+                else "Inspector for this tile: turn on"
+            )
+        }
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                1 -> focusTile(tile.index)
+                1 -> SessionHolder.tiles.indexOf(tile).takeIf { it >= 0 }?.let { focusTile(it) }
+                7 -> askCloseTile(tile)
+                10 -> {
+                    DevToolsReader.setTileEnabled(tile.index, !DevToolsReader.isOnForTile(tile.index))
+                    tile.refreshStatus()
+                }
                 6 -> tile.showAddressBar()
                 2 -> onTileCopyQid(tile)
                 3 -> onTileCopyLink(tile)
@@ -781,14 +1054,18 @@ class MainActivity : Activity(), Tile.Listener {
     }
 
     override fun onTileChanged(tile: Tile) {
-        if (tabStrip.visibility == View.VISIBLE) refreshTabs()
+        if (tabStrip.visibility == View.VISIBLE || tabBar.visibility == View.VISIBLE) refreshTabs()
         handler.removeCallbacks(saveLoop)
         handler.postDelayed(saveLoop, 1500)
     }
 
     override fun onTileEtaAlert(tile: Tile, underMinutes: Int) {
         val n = tile.index + 1
-        if (underMinutes <= 30) {
+        if (underMinutes <= 10) {
+            Alerts.notifyTile(this, Alerts.CHANNEL_TEN, tile.index,
+                "Tile $n: 10 minutes or less", "Open Super! Browser now, you're near the front.")
+            Alerts.vibrate(this, strong = false)
+        } else if (underMinutes <= 30) {
             Alerts.notifyTile(this, Alerts.CHANNEL_CLOSE, tile.index,
                 "Tile $n: under 30 minutes", "Open Super! Browser to get ready.")
             Alerts.vibrate(this, strong = false)
@@ -806,7 +1083,11 @@ class MainActivity : Activity(), Tile.Listener {
         Alerts.vibrate(this, strong = true)
         Alerts.playThroughSound(this)
         val alreadyThrough = SessionHolder.tiles.any { it !== tile && it.stage == Tile.Stage.THROUGH }
-        if (!alreadyThrough || container.selected < 0) focusTile(tile.index)
+        val pos = SessionHolder.tiles.indexOf(tile)
+        if (pos >= 0 && (!alreadyThrough || container.selected < 0)) {
+            hideSwitcher()
+            focusTile(pos)
+        }
         refreshTabs()
     }
 

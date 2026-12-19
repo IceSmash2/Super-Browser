@@ -2,6 +2,8 @@ package com.icesmash2.superbrowser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -11,6 +13,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -64,12 +67,29 @@ class Tile(
         private set
     var etaMinutes: Int? = null
         private set
+    /** Place in line, when the page shows one on screen. */
+    var position: Int? = null
+        private set
+    /** Place in line from a message the page wrote to its own console, if any. */
+    var loggedPosition: Int? = null
+        private set
+    /** Place in line from the experimental DevTools reader, if it is on and found one. */
+    var watchedPosition: Int? = null
+        private set
+
+    fun setWatchedPosition(n: Int) {
+        if (stage == Stage.THROUGH || n == watchedPosition) return
+        watchedPosition = n
+        refreshHeader()
+        listener.onTileChanged(this)
+    }
     var stage: Stage = Stage.LOADING
         private set
 
     private var queueHost: String? = null
     private var alertedHour = false
     private var alertedHalfHour = false
+    private var alertedTen = false
     private var startUrl: String? = null
 
     /** Width the page is laid out at before scaling; 0 means use the tile's own width. */
@@ -239,7 +259,7 @@ class Tile(
         cookies.setAcceptThirdPartyCookies(wv, true)
 
         wv.webViewClient = TileWebClient()
-        wv.webChromeClient = WebChromeClient()
+        wv.webChromeClient = TileChromeClient()
         wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         return wv
     }
@@ -258,14 +278,45 @@ class Tile(
         webView.loadUrl(url)
     }
 
+    /** Short label for tab cards and the tab bar, such as "Tab 3 · In line · 8 min". */
+    fun tabTitle(): String = "Tab ${index + 1} \u00b7 ${statusText()}"
+
+    /**
+     * Picture of what the tile's page shows right now, for the tab switcher.
+     * Drawing the page into a picture changes nothing on the page.
+     */
+    fun snapshot(maxWidthPx: Int): Bitmap? {
+        val w = webView.width
+        val h = webView.height
+        if (w <= 0 || h <= 0 || maxWidthPx <= 0) return null
+        val scale = (maxWidthPx.toFloat() / w).coerceAtMost(1f)
+        val bw = (w * scale).toInt().coerceAtLeast(1)
+        val bh = (h * scale).toInt().coerceAtLeast(1)
+        return try {
+            val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.WHITE)
+            canvas.scale(scale, scale)
+            canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+            webView.draw(canvas)
+            bmp
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
     /** Opens an address the person typed for this tile. */
     fun loadByUser(url: String) {
         stage = Stage.LOADING
         queueId = null
         etaMinutes = null
+        position = null
+        loggedPosition = null
+        watchedPosition = null
         queueHost = null
         alertedHour = false
         alertedHalfHour = false
+        alertedTen = false
         hideAddressBar()
         load(url)
         refreshHeader()
@@ -314,10 +365,16 @@ class Tile(
             stage = Stage.IN_LINE
             queueHost = host
             snap.queueId?.let { queueId = it }
+            position = snap.position
             val eta = snap.etaMinutes
             if (eta != null) {
                 etaMinutes = eta
-                if (eta < 30 && !alertedHalfHour) {
+                if (eta <= 10 && !alertedTen) {
+                    alertedTen = true
+                    alertedHalfHour = true
+                    alertedHour = true
+                    listener.onTileEtaAlert(this, 10)
+                } else if (eta < 30 && !alertedHalfHour) {
                     alertedHalfHour = true
                     alertedHour = true
                     listener.onTileEtaAlert(this, 30)
@@ -346,6 +403,7 @@ class Tile(
     fun statusColor(): Int = when {
         stage == Stage.THROUGH -> COLOR_THROUGH
         stage != Stage.IN_LINE -> COLOR_IDLE
+        (etaMinutes ?: QueuePage.ETA_OVER_AN_HOUR) <= 10 -> COLOR_THROUGH
         (etaMinutes ?: QueuePage.ETA_OVER_AN_HOUR) < 30 -> COLOR_HALF_HOUR
         (etaMinutes ?: QueuePage.ETA_OVER_AN_HOUR) < 60 -> COLOR_HOUR
         else -> COLOR_IN_LINE
@@ -357,14 +415,27 @@ class Tile(
         Stage.THROUGH -> "Through the line!"
         Stage.IN_LINE -> {
             val eta = etaMinutes
-            when {
+            val base = when {
                 eta == null -> "In line"
                 eta >= QueuePage.ETA_OVER_AN_HOUR -> "In line \u00b7 over 1 hr"
                 eta <= 0 -> "In line \u00b7 under 1 min"
                 else -> "In line \u00b7 $eta min"
             }
+            val shown = position ?: loggedPosition
+            val watched = watchedPosition
+            when {
+                shown != null -> "$base \u00b7 #${formatNumber(shown)}"
+                watched != null && DevToolsReader.status == DevToolsReader.Status.WORKING &&
+                    DevToolsReader.isOnForTile(index) -> "$base \u00b7 #${formatNumber(watched)} (exp.)"
+                else -> base
+            }
         }
     }
+
+    /** Redraws the header, for example after the inspector is switched on or off. */
+    fun refreshStatus() = refreshHeader()
+
+    private fun formatNumber(n: Int): String = String.format(java.util.Locale.US, "%,d", n)
 
     private fun refreshHeader() {
         status.text = statusText()
@@ -436,6 +507,24 @@ class Tile(
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    /**
+     * Listens to messages the page writes to its own console, the same output
+     * Chrome's inspect logging shows. Nothing is added to the page for this.
+     */
+    private inner class TileChromeClient : WebChromeClient() {
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+            val text = consoleMessage.message() ?: return false
+            if (text.length > 20000) return false
+            val n = QueuePage.findPositionInLog(text)
+            if (n != null && n != loggedPosition && stage != Stage.THROUGH) {
+                loggedPosition = n
+                refreshHeader()
+                listener.onTileChanged(this@Tile)
+            }
+            return false
+        }
+    }
 
     private inner class TileWebClient : WebViewClient() {
 

@@ -3,6 +3,52 @@
 All notable changes to Super! Browser are listed here. Each version's section
 is also used as the notes on its GitHub release.
 
+## [0.2.0] - 2026-12-19
+
+### Added
+- Chrome-style tabs. In tabs view, a bar at the top shows the current tab with
+  its queue colour. Swipe left or right on that bar to move between tabs, or tap
+  it to open the tab's Share, Copy and Edit row.
+- Tab overview. Tap the tab count square to see a card for every tab with a
+  picture of its page and its queue colour. Tap a card to open it, tap X to
+  close it, or tap New tab.
+- New tab, which opens an address in a new tab with its own separate session.
+- "Close this tile" in each tile's menu, and "Tab overview" in the top menu.
+- Green alert at 10 minutes or less: when a tile's estimated wait reaches 10
+  minutes or less, its border turns green and you get a notification with
+  vibration. Getting through the line still plays the louder sound and opens
+  that tile full screen.
+- Place in line on each tile, shown next to the wait time whenever the
+  waiting-room page itself shows that number on screen. It reads only what the
+  page already shows and sends nothing extra to the site.
+- Tiles also listen to the messages a page writes to its own console (the same
+  output Chrome's inspect logging shows). If a page logs a place-in-line number
+  there, the tile shows it. Nothing is added to the page for this.
+- Experimental inspector: "Read place in line from queue updates" in Settings,
+  off by default. It uses the app's built-in DevTools inspector, the same kind
+  Chrome uses for remote debugging, to watch the waiting room's own status
+  updates for a place-in-line number when the page keeps it out of sight.
+  Nothing is added to the page and nothing extra is sent. Numbers found this
+  way are marked "(exp.)". It turns on and off right away on open tiles without
+  reloading them, from Settings, the top menu, or a single tile's menu. Turning
+  it on the first time asks you to confirm, because a waiting room might notice
+  the inspector, which could make a tile look automated and get its queue ID
+  flagged or removed. If a phone doesn't allow it, Settings says it isn't
+  available.
+
+### Changed
+- Queue colours are now blue (in line), orange (under 1 hour), red (under 30
+  minutes) and green (10 minutes or less, or through the line).
+- Switching tabs, swiping and opening the tab overview never reload a page.
+
+### Notes
+- Costco's waiting room currently shows only an estimated time on screen, so the
+  place in line may not appear there unless the experimental inspector finds it.
+
+### Known issues
+- Builds are signed with a temporary key for now. Installing a new version may
+  require uninstalling the previous one first, which closes any open tiles.
+
 ## [0.1.2] - 2026-12-19
 
 ### Added
