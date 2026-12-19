@@ -23,6 +23,8 @@ Crunchyroll drops.
 - **Hands-off pages:** the app never clicks, types or solves anything on a page.
   It only reads the page text every 15 seconds to find the queue ID and the
   estimated wait.
+- **Three app icons:** Color Tiles (default), Stacked Tabs or Front of the Line.
+  Tap the gear on the start screen or in the top bar to open Settings and pick one.
 - **No ads, no tracking.**
 
 ## Requirements

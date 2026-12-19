@@ -26,7 +26,9 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -202,13 +204,16 @@ class MainActivity : Activity(), Tile.Listener {
         }
         setupColumn = col
 
-        col.addView(TextView(this).apply {
+        val titleRow = FrameLayout(this)
+        titleRow.addView(TextView(this).apply {
             text = getString(R.string.app_name)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#0D47A1"))
             gravity = Gravity.CENTER
-        })
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        titleRow.addView(gearButton(onDark = false), FrameLayout.LayoutParams(dp(44), dp(40), Gravity.END or Gravity.CENTER_VERTICAL))
+        col.addView(titleRow)
         col.addView(TextView(this).apply {
             text = "Each tile is its own separate browser session. Tiles never reload unless you ask."
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -263,6 +268,7 @@ class MainActivity : Activity(), Tile.Listener {
         }
         col.addView(chromeBox)
 
+
         col.addView(bigButton("Open tiles", Color.parseColor("#1565C0")) { openNewSession() }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
         ).apply { topMargin = dp(18) })
@@ -309,8 +315,27 @@ class MainActivity : Activity(), Tile.Listener {
         bar.addView(copyQidsButton)
         bar.addView(copyLinksButton)
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(gearButton(onDark = true), LinearLayout.LayoutParams(dp(40), dp(34)).apply { marginEnd = dp(6) })
         bar.addView(barButton("\u22EE") { v -> showSessionMenu(v) })
         return bar
+    }
+
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    private fun gearButton(onDark: Boolean) = ImageView(this).apply {
+        setImageResource(R.drawable.ic_settings)
+        if (!onDark) setColorFilter(Color.parseColor("#0D47A1"))
+        contentDescription = "Settings"
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        if (onDark) {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.parseColor("#1976D2"))
+            }
+        }
+        setOnClickListener { openSettings() }
     }
 
     private fun caption(text: String) = TextView(this).apply {

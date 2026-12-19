@@ -3,6 +3,30 @@
 All notable changes to Super! Browser are listed here. Each version's section
 is also used as the notes on its GitHub release.
 
+## [0.1.2] - 2026-12-19
+
+### Added
+- A choice of three app icons: Color Tiles, Stacked Tabs and Front of the Line.
+  Each one also has a single-color version for Android's themed icons.
+- A Settings screen, opened with the gear on the start screen or in the top bar
+  while tiles are open. Pick the app icon there.
+
+### Changed
+- Color Tiles is the new default app icon. It keeps the four colored squares of
+  the first icon, redrawn as small browser windows in blue, green, orange and
+  red.
+
+### Notes
+- After you change the icon, your phone can take a few seconds to show it. If
+  the icon was on your home screen, you may need to add it again from your app
+  list.
+- Changing the icon while tiles are open can close the app on some phones, so
+  Settings asks you to confirm first.
+
+### Known issues
+- Builds are signed with a temporary key for now. Installing a new version may
+  require uninstalling the previous one first, which closes any open tiles.
+
 ## [0.1.1] - 2026-12-19
 
 ### Added
