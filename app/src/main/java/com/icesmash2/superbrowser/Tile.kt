@@ -18,6 +18,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.webkit.WebViewCompat
@@ -48,7 +49,10 @@ class Tile(
         fun onTileChanged(tile: Tile)
         fun onTileThrough(tile: Tile)
         fun onTileEtaAlert(tile: Tile, underMinutes: Int)
+        fun onTileAddressAction(tile: Tile, action: AddressAction)
     }
+
+    enum class AddressAction { SHARE, COPY, EDIT }
 
     enum class Stage { LOADING, PAGE, IN_LINE, THROUGH }
 
@@ -101,13 +105,36 @@ class Tile(
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         text = "Loading"
-        setOnClickListener { listener.onTileFullScreen(this@Tile) }
+        // Tapping the address opens the Share / Copy / Edit row for this tile.
+        setOnClickListener { toggleAddressBar() }
     }
 
     private val qidButton = headerButton("QID") { listener.onTileCopyQid(this) }
     private val linkButton = headerButton("Link") { listener.onTileCopyLink(this) }
     private val fullButton = headerButton("\u2922") { listener.onTileFullScreen(this) }
     private val menuButton = headerButton("\u22EE") { v -> listener.onTileMenu(this, v) }
+
+    private val addressHeight = dp(44)
+
+    private val addressText = TextView(context).apply {
+        setTextColor(Color.parseColor("#ECEFF1"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.MIDDLE
+        setPadding(dp(12), 0, dp(4), 0)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private val addressBar = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = GradientDrawable().apply {
+            cornerRadius = dp(22).toFloat()
+            setColor(Color.parseColor("#212121"))
+        }
+        elevation = dp(4).toFloat()
+        visibility = View.GONE
+    }
 
     var webView: WebView = createWebView()
         private set
@@ -120,7 +147,19 @@ class Tile(
         header.addView(linkButton)
         header.addView(fullButton)
         header.addView(menuButton)
+        addressBar.addView(addressText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        addressBar.addView(iconButton(R.drawable.ic_share, "Share address") {
+            listener.onTileAddressAction(this, AddressAction.SHARE)
+        })
+        addressBar.addView(iconButton(R.drawable.ic_copy, "Copy address") {
+            listener.onTileAddressAction(this, AddressAction.COPY)
+        })
+        addressBar.addView(iconButton(R.drawable.ic_edit, "Edit address") {
+            listener.onTileAddressAction(this, AddressAction.EDIT)
+        })
+        addressBar.addView(iconButton(R.drawable.ic_close, "Close") { hideAddressBar() })
         addView(webView)
+        addView(addressBar)
         addView(header)
         foreground = border
         setBackgroundColor(Color.WHITE)
@@ -146,6 +185,31 @@ class Tile(
             ).apply { marginStart = dp(3) }
             setOnClickListener { onClick(it) }
         }
+
+    private fun iconButton(icon: Int, description: String, onClick: () -> Unit): ImageButton =
+        ImageButton(context).apply {
+            setImageResource(icon)
+            contentDescription = description
+            background = null
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            setOnClickListener { onClick() }
+        }
+
+    fun toggleAddressBar() {
+        if (addressBar.visibility == View.VISIBLE) hideAddressBar() else showAddressBar()
+    }
+
+    fun showAddressBar() {
+        addressText.text = currentUrl ?: ""
+        addressBar.visibility = View.VISIBLE
+        requestLayout()
+    }
+
+    fun hideAddressBar() {
+        addressBar.visibility = View.GONE
+        requestLayout()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
@@ -192,6 +256,19 @@ class Tile(
         currentUrl = url
         rememberCostcoAddress(url)
         webView.loadUrl(url)
+    }
+
+    /** Opens an address the person typed for this tile. */
+    fun loadByUser(url: String) {
+        stage = Stage.LOADING
+        queueId = null
+        etaMinutes = null
+        queueHost = null
+        alertedHour = false
+        alertedHalfHour = false
+        hideAddressBar()
+        load(url)
+        refreshHeader()
     }
 
     /** Reloads only when the person asks for it from the tile menu. */
@@ -325,6 +402,12 @@ class Tile(
             MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(headerHeight, MeasureSpec.EXACTLY)
         )
+        if (addressBar.visibility != View.GONE) {
+            addressBar.measure(
+                MeasureSpec.makeMeasureSpec((w - dp(8)).coerceAtLeast(1), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(addressHeight, MeasureSpec.EXACTLY)
+            )
+        }
         val pageH = (h - headerHeight).coerceAtLeast(1)
         val refW = if (referenceWidth > w) referenceWidth else w
         val scale = w.toFloat() / refW.toFloat()
@@ -339,6 +422,10 @@ class Tile(
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val w = r - l
         header.layout(0, 0, w, headerHeight)
+        if (addressBar.visibility != View.GONE) {
+            val top = headerHeight + dp(4)
+            addressBar.layout(dp(4), top, w - dp(4), top + addressHeight)
+        }
         val refW = webView.measuredWidth
         val scale = if (refW > 0) w.toFloat() / refW.toFloat() else 1f
         webView.pivotX = 0f
@@ -360,6 +447,7 @@ class Tile(
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             currentUrl = url
+            if (addressBar.visibility == View.VISIBLE) addressText.text = url ?: ""
             rememberCostcoAddress(url)
             listener.onTileChanged(this@Tile)
         }

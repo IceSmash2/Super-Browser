@@ -53,6 +53,9 @@ object SessionHolder {
         override fun onTileCopyQid(tile: Tile) { screen?.onTileCopyQid(tile) }
         override fun onTileCopyLink(tile: Tile) { screen?.onTileCopyLink(tile) }
         override fun onTileChanged(tile: Tile) { screen?.onTileChanged(tile) }
+        override fun onTileAddressAction(tile: Tile, action: Tile.AddressAction) {
+            screen?.onTileAddressAction(tile, action)
+        }
 
         override fun onTileThrough(tile: Tile) {
             val s = screen

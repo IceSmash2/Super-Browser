@@ -664,6 +664,7 @@ class MainActivity : Activity(), Tile.Listener {
     override fun onTileMenu(tile: Tile, anchor: View) {
         val menu = PopupMenu(this, anchor)
         menu.menu.add(0, 1, 0, "Full screen")
+        menu.menu.add(0, 6, 0, "Address: share, copy, edit")
         menu.menu.add(0, 2, 1, "Copy queue ID")
         if (tile.costcoQueueAddress != null) menu.menu.add(0, 3, 2, "Copy Costco link")
         menu.menu.add(0, 4, 3, "Copy page address")
@@ -671,6 +672,7 @@ class MainActivity : Activity(), Tile.Listener {
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> focusTile(tile.index)
+                6 -> tile.showAddressBar()
                 2 -> onTileCopyQid(tile)
                 3 -> onTileCopyLink(tile)
                 4 -> tile.currentUrl?.let { copy("Page address", it); toast("Copied address") }
@@ -682,6 +684,54 @@ class MainActivity : Activity(), Tile.Listener {
             true
         }
         menu.show()
+    }
+
+    override fun onTileAddressAction(tile: Tile, action: Tile.AddressAction) {
+        val url = tile.currentUrl
+        when (action) {
+            Tile.AddressAction.SHARE -> {
+                if (url.isNullOrEmpty()) return toast("No address yet")
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, url)
+                }
+                startActivity(Intent.createChooser(send, "Share tile ${tile.index + 1} address"))
+            }
+            Tile.AddressAction.COPY -> {
+                if (url.isNullOrEmpty()) return toast("No address yet")
+                copy("Page address", url)
+                toast("Copied tile ${tile.index + 1} address")
+            }
+            Tile.AddressAction.EDIT -> editAddress(tile)
+        }
+    }
+
+    /** Lets the person type a new address for one tile; it loads only when they tap Open. */
+    private fun editAddress(tile: Tile) {
+        val field = EditText(this).apply {
+            setText(tile.currentUrl ?: "")
+            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+        }
+        val frame = LinearLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tile ${tile.index + 1} address")
+            .setMessage("Opening a new address leaves this tile's current page.")
+            .setView(frame)
+            .setPositiveButton("Open") { _, _ ->
+                var url = field.text.toString().trim()
+                if (url.isNotEmpty()) {
+                    if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) url = "https://$url"
+                    tile.loadByUser(url)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        field.requestFocus()
     }
 
     override fun onTileCopyQid(tile: Tile) {
